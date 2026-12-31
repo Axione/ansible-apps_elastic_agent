@@ -24,6 +24,29 @@
       changed_when: false
       when: ansible_facts.os_family == 'Debian'
 
+    # As in an image build: the role then installs the agent from the kept archive
+    - name: Keep the archive on the host
+      ansible.builtin.include_role:
+        name: ansible-apps_elastic_agent
+      vars:
+        elastic_agent_download_only: true
+
+    - name: Find the kept archives
+      ansible.builtin.find:
+        paths: /var/cache/elastic-agent
+        patterns: '*.tar.gz'
+      register: __elastic_archives
+
+    - name: Stat the binary
+      ansible.builtin.stat:
+        path: /usr/bin/elastic-agent
+      register: __elastic_bin
+
+    # Second run: the agent is installed, no archive is needed
+    - name: Check that the archive is kept only when the agent is not installed
+      ansible.builtin.assert:
+        that: __elastic_archives.files | length == (0 if __elastic_bin.stat.exists else 1)
+
   tasks:
     - name: Include role
       ansible.builtin.include_role:

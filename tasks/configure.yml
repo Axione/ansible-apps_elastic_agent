@@ -1,0 +1,75 @@
+---
+# The configuration can hold secrets (output credentials): not world-readable, not shown by --diff
+- name: "Configuring"
+  ansible.builtin.template:
+    src: elastic-agent.yml.j2
+    dest: "{{ elastic_agent_config_path }}/elastic-agent.yml"
+    owner: "{{ elastic_agent_user }}"
+    group: "{{ elastic_agent_group }}"
+    mode: "0600"
+  diff: false
+  notify: Restart elastic-agent
+  when: elastic_agent_config is defined and elastic_agent_config | length > 0
+
+# Elastic Agent 9.6 sets this mode at each start
+- name: "Create inputs.d directory"
+  ansible.builtin.file:
+    path: "{{ elastic_agent_config_path }}/inputs.d"
+    state: directory
+    owner: "{{ elastic_agent_user }}"
+    group: "{{ elastic_agent_group }}"
+    mode: "0750"
+
+# Elastic Agent only loads inputs.d/*.yml
+- name: "Create inputs.d files"
+  ansible.builtin.template:
+    src: elastic_config_d.yml.j2
+    dest: "{{ elastic_agent_config_path }}/inputs.d/{{ item.name }}.yml"
+    owner: "{{ elastic_agent_user }}"
+    group: "{{ elastic_agent_group }}"
+    mode: "0600"
+  diff: false
+  loop: "{{ elastic_agent_config_d | default([], true) }}"
+  loop_control:
+    label: "{{ item.name }}"
+  notify: Restart elastic-agent
+
+- name: "Remove inputs.d files ignored by Elastic Agent"
+  ansible.builtin.file:
+    path: "{{ elastic_agent_config_path }}/inputs.d/{{ item.name }}.json"
+    state: absent
+  loop: "{{ elastic_agent_config_d | default([], true) }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: "Extra systemd conf"
+  when: elastic_agent_disable_swap | default(false) | bool
+  block:
+    - name: "Ensure systemd override directory exists"
+      ansible.builtin.file:
+        path: /etc/systemd/system/elastic-agent.service.d
+        state: directory
+        mode: '0755'
+
+    - name: "Disable swap via systemd override"
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/elastic-agent.service.d/limits.conf
+        content: |
+          [Service]
+          MemorySwapMax=0
+        mode: '0644'
+      notify: Restart elastic-agent
+
+- name: "Remove swap override"
+  ansible.builtin.file:
+    path: /etc/systemd/system/elastic-agent.service.d/limits.conf
+    state: absent
+  notify: Restart elastic-agent
+  when: not (elastic_agent_disable_swap | default(false) | bool)
+
+- name: "Start service"
+  ansible.builtin.systemd_service:
+    name: elastic-agent
+    state: started
+    enabled: true
+  when: not (ansible_check_mode and not __installed_bin.stat.exists)

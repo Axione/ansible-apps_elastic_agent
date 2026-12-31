@@ -65,6 +65,8 @@ See [variables](/defaults/main.yml) for the full list with raw defaults.
 |----------|---------|--------------|
 | `elastic_agent_install_method` | `src` | Install method. Currently only `src` (binary tarball + official elastic-agent install CLI) is implemented — tasks/install.yml only branches on this value to call install_src.yml. |
 | `elastic_agent_install_force` | `false` | Force re-install/re-download even if the detected installed version already matches elastic_agent_version. |
+| `elastic_agent_download_only` | `false` | Image build (Packer): only download the archive in elastic_agent_archive_dir, without installing nor enrolling the agent. |
+| `elastic_agent_archive_dir` | `/var/cache/elastic-agent` | Directory of the archive kept by elastic_agent_download_only. When it holds the wanted version, the role installs it from there after checking its checksum; the kept archives are removed once the agent is installed. |
 
 ### src install method
 
@@ -101,6 +103,8 @@ Internal variable (`vars/main.yml`): `_elastic_agent_release_api_url`, the GitHu
 >
 > The task running `elastic-agent install` is hidden (`no_log`) when flags are given, because they usually hold a token. On failure, look at `journalctl -u elastic-agent` or run the command by hand.
 >
+> To save the download at the creation of each machine, run the role with `elastic_agent_download_only: true` in the image build (about 450 MB). If `elastic_agent_version` has changed since, the new version is simply downloaded and the old archive removed.
+>
 > A local archive (`elastic_agent_install_origin: local`) is not checked.
 >
 > Configuration files are readable by their owner only (0600) and hidden from `--diff`.
@@ -111,6 +115,7 @@ Internal variable (`vars/main.yml`): `_elastic_agent_release_api_url`, the GitHu
 ## Generated files layout
 
 ```text
+{{ elastic_agent_archive_dir }}/elastic-agent-<version>-<distrib>-<arch>.tar.gz   (only with elastic_agent_download_only)
 /usr/bin/elastic-agent
 {{ elastic_agent_config_path }}/elastic-agent.yml                 (when elastic_agent_config is non-empty)
 {{ elastic_agent_config_path }}/inputs.d/<name>.yml               (one per elastic_agent_config_d entry)
@@ -145,6 +150,20 @@ Default behavior: install Elastic Agent 9.6.0 standalone, downloaded directly by
   roles:
     - role: ansible-apps_elastic_agent # or lotusnoir.base.apps_elastic_agent
   vars: {}
+```
+
+In an image build (Packer): only keep the archive, the agent is installed and enrolled when a machine is created from the image.
+
+```yaml
+---
+- hosts: apps_elastic_agent
+  become: true
+  become_method: sudo
+  gather_facts: true
+  roles:
+    - role: ansible-apps_elastic_agent # or lotusnoir.base.apps_elastic_agent
+  vars:
+    elastic_agent_download_only: true
 ```
 
 Install and enroll the agent into a Fleet server via install flags instead of a standalone elastic-agent.yml.

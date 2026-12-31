@@ -38,6 +38,12 @@
       loop: [elastic-agent.yml, inputs.d/molecule.yml]
       register: __elastic_conf
 
+    - name: Find the kept archives
+      ansible.builtin.find:
+        paths: /var/cache/elastic-agent
+        patterns: '*.tar.gz'
+      register: __elastic_archives
+
     - name: Check service, loaded inputs and rights
       ansible.builtin.assert:
         that:
@@ -47,3 +53,4 @@
           - "'elastic-agent.service.d/limits.conf' in __elastic_unit.status.DropInPaths"
           - __elastic_unit.status.NeedDaemonReload == 'no'
           - __elastic_conf.results | map(attribute='stat.mode') | unique == ['0600']
+          - __elastic_archives.files | length == 0

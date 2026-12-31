@@ -1,0 +1,74 @@
+---
+- name: "Create extraction directory"
+  ansible.builtin.file:
+    path: "{{ __elastic_agent_tmp.path }}/agent"
+    state: directory
+    mode: "0755"
+  changed_when: false
+
+# Not the unarchive module: it reads this big archive several times (compare, list, extract), and takes 4 times longer
+- name: "Unarchive"
+  ansible.builtin.command:
+    argv:
+      - tar
+      - --extract
+      - --gzip
+      - "--file={{ __elastic_agent_archive_path }}"
+      - "--directory={{ __elastic_agent_tmp.path }}/agent"
+      - --strip-components=1
+      - --no-same-owner
+  changed_when: false
+
+- name: "Set the owner of the extracted files"
+  ansible.builtin.file:
+    path: "{{ __elastic_agent_tmp.path }}/agent"
+    owner: "{{ elastic_agent_user }}"
+    group: "{{ elastic_agent_group }}"
+    recurse: true
+  changed_when: false
+  when: elastic_agent_user != "root" or elastic_agent_group != "root"
+
+# Only once the new version is downloaded and unpacked
+- name: "Uninstall tasks if binary exist"
+  ansible.builtin.include_tasks: uninstall.yml
+  when: __installed_bin.stat.exists
+
+# The flags usually hold an enrollment or service token
+- name: "Install Elastic Agent"
+  become: true
+  ansible.builtin.shell: ./elastic-agent install --non-interactive {{ elastic_agent_install_flags }}
+  args:
+    chdir: "{{ __elastic_agent_tmp.path }}/agent"
+    executable: /bin/bash
+  no_log: "{{ elastic_agent_install_flags | length > 0 }}"
+  changed_when: true
+
+- name: "Set permissions on elastic-agent.service"
+  ansible.builtin.file:
+    path: /etc/systemd/system/elastic-agent.service
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: "Check the directory of the kept archives"
+  ansible.builtin.stat:
+    path: "{{ elastic_agent_archive_dir }}"
+  register: __elastic_agent_archive_dir_stat
+
+# Of any version: the one of the image can be older than the one just installed
+- name: "Find the kept archives"
+  ansible.builtin.find:
+    paths: "{{ elastic_agent_archive_dir }}"
+    patterns:
+      - "elastic-agent-*.tar.gz"
+      - "{{ __elastic_agent_archive }}"
+  register: __elastic_agent_archives
+  when: __elastic_agent_archive_dir_stat.stat.exists
+
+- name: "Remove the kept archives"
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ __elastic_agent_archives.files | default([]) }}"
+  loop_control:
+    label: "{{ item.path }}"

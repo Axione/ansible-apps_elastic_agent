@@ -41,10 +41,14 @@
     __elastic_agent_url: >-
       {{ elastic_agent_dl_url | replace('latest', __elastic_agent_version) if elastic_agent_version == 'latest' else elastic_agent_dl_url }}
     __elastic_agent_archive: "{{ __elastic_agent_url | basename }}"
+    # The kept archive when there is one: its checksum is verified, and it is only downloaded again if it is wrong
+    __elastic_agent_archive_path: >-
+      {{ (elastic_agent_archive_dir if (elastic_agent_download_only | bool or __elastic_agent_kept.stat.exists) else __elastic_agent_tmp.path)
+         ~ '/' ~ __elastic_agent_archive }}
   block:
     - name: "Installation pending (check mode)"
       ansible.builtin.debug:
-        msg: "elastic-agent {{ __elastic_agent_version }} would be installed"
+        msg: "elastic-agent {{ __elastic_agent_version }} would be {{ 'downloaded' if elastic_agent_download_only | bool else 'installed' }}"
       changed_when: true
       when: ansible_check_mode
 
@@ -53,7 +57,9 @@
       block:
         - name: "Create user"
           ansible.builtin.include_tasks: create_user.yml
-          when: elastic_agent_user != "root"
+          when:
+            - elastic_agent_user != "root"
+            - not elastic_agent_download_only | bool
 
         - name: "Installing requirements"
           ansible.builtin.package:
@@ -69,6 +75,21 @@
           delay: 10
           until: __pkg_result is success
 
+        - name: "Create the directory of the kept archive"
+          ansible.builtin.file:
+            path: "{{ elastic_agent_archive_dir }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+          when: elastic_agent_download_only | bool
+
+        - name: "Check if the archive was kept on the host"
+          ansible.builtin.stat:
+            path: "{{ elastic_agent_archive_dir }}/{{ __elastic_agent_archive }}"
+            get_checksum: false
+          register: __elastic_agent_kept
+
         - name: "Create temporary directory"
           ansible.builtin.tempfile:
             state: directory
@@ -76,11 +97,12 @@
             prefix: elastic_agent_
           register: __elastic_agent_tmp
           changed_when: false
+          when: not elastic_agent_download_only | bool
 
         - name: "Copy local archive"
           ansible.builtin.copy:
             src: "{{ elastic_agent_local_files }}"
-            dest: "{{ __elastic_agent_tmp.path }}/{{ __elastic_agent_archive }}"
+            dest: "{{ __elastic_agent_archive_path }}"
             mode: "0600"
           changed_when: false
           when: elastic_agent_install_origin == "local"
@@ -88,7 +110,7 @@
         - name: "Download archive by host"
           ansible.builtin.get_url:
             url: "{{ __elastic_agent_url }}"
-            dest: "{{ __elastic_agent_tmp.path }}/{{ __elastic_agent_archive }}"
+            dest: "{{ __elastic_agent_archive_path }}"
             timeout: 300
             mode: "0600"
             decompress: false
@@ -125,51 +147,16 @@
         - name: "Copy archive downloaded by localhost"
           ansible.builtin.copy:
             src: "{{ elastic_agent_temp_dir }}/{{ __elastic_agent_archive }}"
-            dest: "{{ __elastic_agent_tmp.path }}/{{ __elastic_agent_archive }}"
+            dest: "{{ __elastic_agent_archive_path }}"
             mode: "0600"
           changed_when: false
           when:
             - elastic_agent_install_origin == "internet"
             - elastic_agent_dl_executor == "localhost"
 
-        - name: "Create extraction directory"
-          ansible.builtin.file:
-            path: "{{ __elastic_agent_tmp.path }}/agent"
-            state: directory
-            mode: "0755"
-          changed_when: false
-
-        - name: "Unarchive"
-          ansible.builtin.unarchive:
-            src: "{{ __elastic_agent_tmp.path }}/{{ __elastic_agent_archive }}"
-            dest: "{{ __elastic_agent_tmp.path }}/agent"
-            extra_opts: [--strip-components=1]
-            remote_src: true
-            owner: "{{ elastic_agent_user }}"
-            group: "{{ elastic_agent_group }}"
-          changed_when: false
-
-        # Only once the new version is downloaded and unpacked
-        - name: "Uninstall tasks if binary exist"
-          ansible.builtin.include_tasks: uninstall.yml
-          when: __installed_bin.stat.exists
-
-        # The flags usually hold an enrollment or service token
-        - name: "Install Elastic Agent"
-          become: true
-          ansible.builtin.shell: ./elastic-agent install --non-interactive {{ elastic_agent_install_flags }}
-          args:
-            chdir: "{{ __elastic_agent_tmp.path }}/agent"
-            executable: /bin/bash
-          no_log: "{{ elastic_agent_install_flags | length > 0 }}"
-          changed_when: true
-
-        - name: "Set permissions on elastic-agent.service"
-          ansible.builtin.file:
-            path: /etc/systemd/system/elastic-agent.service
-            owner: root
-            group: root
-            mode: '0644'
+        - name: "Install"
+          ansible.builtin.include_tasks: install_archive.yml
+          when: not elastic_agent_download_only | bool
 
       always:
         - name: "Remove temporary directory"

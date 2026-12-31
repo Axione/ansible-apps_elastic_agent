@@ -15,6 +15,11 @@ elastic_agent_pkg_name: "elastic-agent-{{ elastic_agent_version }}-{{ elastic_ag
 elastic_agent_dl_url: "https://artifacts.elastic.co/downloads/beats/elastic-agent/{{ elastic_agent_pkg_name }}"
 elastic_agent_temp_dir: "/tmp"
 
+# Image build (Packer): only download the archive in elastic_agent_archive_dir, without installing the agent.
+# The next run on a machine created from the image installs it from there, then removes it
+elastic_agent_download_only: false
+elastic_agent_archive_dir: "/var/cache/elastic-agent"
+
 # if elastic_agent_install_origin: local
 elastic_agent_local_files: "~/Downloads/shared-files/{{ role_path | basename }}/{{ elastic_agent_pkg_name }}"
 
